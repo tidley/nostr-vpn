@@ -43,6 +43,19 @@ mod tests {
             false
         }
 
+        fn text_widgets(widget: &gtk::Widget) -> Vec<gtk::Text> {
+            let mut result = Vec::new();
+            if let Some(text) = widget.downcast_ref::<gtk::Text>() {
+                result.push(text.clone());
+            }
+            let mut child = widget.first_child();
+            while let Some(widget) = child {
+                result.extend(text_widgets(&widget));
+                child = widget.next_sibling();
+            }
+            result
+        }
+
         adw::init().unwrap();
         let application = adw::Application::new(
             Some("fi.siriusbusiness.nvpn.tests"),
@@ -70,6 +83,7 @@ mod tests {
                 participants: vec![NativeParticipantState {
                     npub: "npub1testpeer".to_string(),
                     magic_dns_alias: "test-peer".to_string(),
+                    offers_exit_node: true,
                     ..NativeParticipantState::default()
                 }],
                 ..NativeNetworkState::default()
@@ -79,6 +93,8 @@ mod tests {
         let app = Rc::new(RefCell::new(model));
         render(&app);
         let link_device = find_named_control(content.upcast_ref(), "nvpn-link-device").unwrap();
+        let device_editors = text_widgets(content.upcast_ref());
+        assert!(!device_editors.is_empty());
 
         for _ in 0..4 {
             let mut state = app.borrow().state.clone();
@@ -86,6 +102,11 @@ mod tests {
             state.vpn_status = format!("Refresh {}", state.rev);
             state.networks[0].participants[0].tx_bytes = state.rev * 1024;
             state.networks[0].participants[0].last_seen_text = format!("Seen {}", state.rev);
+            state.networks[0].participants[0].fips_srtt_ms = state.rev;
+            // The core's peer_link_text embeds RTT in this string as well as
+            // exposing the numeric metric. Exercise both parts of a real poll.
+            state.networks[0].participants[0].status_text = format!("udp 192.0.2.1:9000 ({} ms)", state.rev);
+            let peer_status = state.networks[0].participants[0].status_text.clone();
             let sent = format_bytes(state.networks[0].participants[0].tx_bytes);
             let last_seen = state.networks[0].participants[0].last_seen_text.clone();
             results
@@ -102,6 +123,9 @@ mod tests {
             );
             assert!(contains_label(content.upcast_ref(), &sent), "Traffic counter did not update");
             assert!(contains_label(content.upcast_ref(), &last_seen), "Last-seen text did not update");
+            assert!(contains_label(content.upcast_ref(), &peer_status), "Peer status did not update in place");
+            assert_eq!(text_widgets(content.upcast_ref()), device_editors,
+                "RTT polling recreated Devices input widgets");
         }
 
         let window = app.borrow().window.clone();
@@ -151,6 +175,21 @@ mod tests {
                 assert_eq!(app.borrow().selected_device_pubkey.as_deref(), Some("npub1testpeer"));
             }
         }
+        app.borrow_mut().page = Page::ExitNodes;
+        render(&app);
+        let route = find_named_control(content.upcast_ref(), "nvpn-route-npub1testpeer").unwrap();
+        let internet_editors = text_widgets(content.upcast_ref());
+        for status in ["udp 192.0.2.1:9000 (40 ms)", "", "udp 192.0.2.1:9000 (42 ms)"] {
+            let mut state = app.borrow().state.clone();
+            state.networks[0].participants[0].status_text = status.to_string();
+            results.send(CoreResult { is_action: false, state }).unwrap();
+            drain_core_results(&app);
+            assert_eq!(find_named_control(content.upcast_ref(), "nvpn-route-npub1testpeer").unwrap(), route);
+            assert!(contains_label(&route, if status.is_empty() { "Trusted device" } else { status }),
+                "Trusted route status did not update in place");
+            assert_eq!(text_widgets(content.upcast_ref()), internet_editors,
+                "Peer status polling recreated Internet input widgets");
+        }
         app.borrow_mut().page = Page::Settings;
         render(&app);
         let scroll = content
@@ -177,6 +216,8 @@ mod tests {
         adjustment.set_value(200.0);
         let offset = adjustment.value();
         assert!(offset > 0.0);
+        let settings_editors = text_widgets(content.upcast_ref());
+        assert!(!settings_editors.is_empty());
         for refresh in 1..=3 {
             let mut state = app.borrow().state.clone();
             state.rev += 1;
@@ -184,6 +225,8 @@ mod tests {
             state.runtime_status_detail = format!("Runtime refresh {refresh}");
             state.network.changed_at += 1;
             state.port_mapping.good_until += 1;
+            state.networks[0].participants[0].fips_srtt_ms = 40 + refresh;
+            state.networks[0].participants[0].status_text = format!("udp 192.0.2.1:9000 ({} ms)", 40 + refresh);
             results.send(CoreResult { is_action: false, state }).unwrap();
             drain_core_results(&app);
             assert_eq!(
@@ -200,6 +243,8 @@ mod tests {
                 "Background refresh replaced the scroller, resetting its layout and scroll position"
             );
             assert_eq!(adjustment.value(), offset);
+            assert_eq!(text_widgets(content.upcast_ref()), settings_editors,
+                "RTT polling recreated Settings input widgets");
             let deadline = Instant::now() + Duration::from_millis(100);
             while Instant::now() < deadline {
                 context.iteration(false);
@@ -354,6 +399,7 @@ mod tests {
         next.networks[0].online_count = 2;
         next.networks[0].participants[0].tx_bytes = 1024;
         next.networks[0].participants[0].fips_srtt_ms = 42;
+        next.networks[0].participants[0].status_text = "udp 192.0.2.1:9000 (42 ms)".to_string();
         next.networks[0].participants[0].last_seen_text = "Just now".to_string();
         assert!(!state_needs_render(&previous, &next));
 

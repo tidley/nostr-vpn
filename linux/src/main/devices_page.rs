@@ -471,15 +471,23 @@ fn device_detail_card(
         metrics.insert(&item, -1);
     }
     connectivity.append(&metrics);
-    if !participant.status_text.trim().is_empty() {
-        let status = gtk::Label::new(Some(&participant.status_text));
-        status.add_css_class("caption");
-        status.add_css_class("dim-label");
-        status.set_xalign(0.0);
-        status.set_wrap(true);
-        status.set_selectable(true);
-        connectivity.append(&status);
-    }
+    let status = gtk::Label::new(Some(&participant.status_text));
+    status.add_css_class("caption");
+    status.add_css_class("dim-label");
+    status.set_xalign(0.0);
+    status.set_wrap(true);
+    status.set_selectable(true);
+    status.set_visible(!participant.status_text.trim().is_empty());
+    // Keep the label for empty/non-empty transitions without replacing entries.
+    status.connect_label_notify(|label| label.set_visible(!label.text().trim().is_empty()));
+    let network_id = network.id.clone();
+    let key = participant_key(&participant);
+    bind_live_label(app, &status, move |state| {
+        state.networks.iter().find(|network| network.id == network_id)
+            .and_then(|network| network.participants.iter().find(|peer| participant_key(peer) == key))
+            .map(|peer| peer.status_text.clone()).unwrap_or_default()
+    });
+    connectivity.append(&status);
     detail.append(&connectivity);
 
     detail

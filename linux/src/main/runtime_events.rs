@@ -50,6 +50,9 @@ fn state_needs_render(previous: &NativeAppState, next: &NativeAppState) -> bool 
                 participant.tx_bytes = 0;
                 participant.rx_bytes = 0;
                 participant.fips_srtt_ms = 0;
+                // The core also embeds RTT and relative ages in this text.
+                // Its live labels must not turn metric polls into page rebuilds.
+                participant.status_text.clear();
                 participant.fips_srtt_age_ms = 0;
                 participant.fips_packets_sent = 0;
                 participant.fips_packets_recv = 0;

@@ -309,6 +309,17 @@ fn route_choice(
     subtitle_label.set_xalign(0.0);
     subtitle_label.add_css_class("caption");
     subtitle_label.add_css_class("dim-label");
+    if let ExitChoice::Peer(npub) = &choice {
+        let npub = npub.clone();
+        // Peer status includes live RTT/age text; route actions still rebuild
+        // when their structural state or the selected internet source changes.
+        bind_live_label(app, &subtitle_label, move |state| {
+            active_network(state)
+                .and_then(|network| network.participants.iter().find(|peer| peer.npub == npub))
+                .map(|peer| non_empty_or(&peer.status_text, "Trusted device"))
+                .unwrap_or_default()
+        });
+    }
     text.append(&subtitle_label);
     row.append(&text);
 
