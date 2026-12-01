@@ -196,6 +196,14 @@ impl FipsPrivateTunnelRuntime {
                 cleanup,
             ));
         }
+        // Private-profile firewall rules should apply to this trusted mesh,
+        // including after Windows assigns a new NLA profile on reconnect.
+        // A policy/permission failure must not tear down an otherwise working VPN.
+        if let Err(error) =
+            crate::windows_tunnel::set_private_network_profile(interface_index, &runtime.iface)
+        {
+            eprintln!("fips: Windows tunnel network profile configuration failed: {error:#}");
+        }
         Ok(runtime)
     }
 
